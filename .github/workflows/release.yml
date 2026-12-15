@@ -1,0 +1,87 @@
+# Compila la app en un Mac de GitHub y la publica como release.
+#
+#   git tag v1.0.0 && git push origin v1.0.0
+#
+# - Al subir una etiqueta v*: compila, crea la release y adjunta ClaudeUsage-<version>.zip.
+# - Lanzado a mano (Actions > Release > Run workflow): solo compila y deja el zip
+#   como artefacto de la ejecucion, para probar sin publicar nada.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="0.0.0-dev.${GITHUB_RUN_NUMBER}"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Version: $VERSION"
+
+      - name: Herramientas
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+
+      - name: Comprobaciones de la logica
+        run: swift run ClaudeUsageChecks
+
+      - name: Compilar y empaquetar
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: ./scripts/build.sh
+
+      - name: Verificar el binario universal
+        run: |
+          BIN="build/Claude Usage.app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "build/Claude Usage.app/Contents/Info.plist")"
+          ARCHS="$(lipo -archs "$BIN")"
+          echo "Arquitecturas: $ARCHS"
+          [[ "$ARCHS" == *arm64* && "$ARCHS" == *x86_64* ]] || { echo "::error::El binario no es universal: $ARCHS"; exit 1; }
+          mv build/ClaudeUsage.zip "build/ClaudeUsage-${{ steps.version.outputs.version }}.zip"
+
+      - name: Guardar el zip como artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClaudeUsage-${{ steps.version.outputs.version }}
+          path: build/ClaudeUsage-${{ steps.version.outputs.version }}.zip
+
+      - name: Publicar la release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # Heredoc entre comillas: el texto no se ejecuta (tiene comillas invertidas).
+          cat > notes.md <<'NOTES'
+          ## Instalacion
+
+          1. Descarga **ClaudeUsage-@VERSION@.zip**, descomprimelo y arrastra **Claude Usage** a Aplicaciones.
+          2. Abrela. Como no esta firmada con un certificado de Apple, la primera vez macOS la bloquea:
+             ve a **Ajustes del Sistema > Privacidad y seguridad** y pulsa **Abrir igualmente**.
+             (O en la Terminal: `xattr -dr com.apple.quarantine "/Applications/Claude Usage.app"`)
+          3. Aparece en la barra de menus. Para que arranque sola: **Ajustes... > Abrir al iniciar sesion**.
+
+          Requisitos: macOS 13 o posterior, Claude Code instalado y con sesion iniciada (`claude` en la Terminal) con una cuenta de Pro o Max.
+
+          Binario universal (Apple Silicon e Intel).
+          NOTES
+          sed -i '' "s/@VERSION@/$VERSION/g" notes.md
+          gh release create "$GITHUB_REF_NAME" "build/ClaudeUsage-$VERSION.zip" \
+            --title "Claude Usage $VERSION" \
+            --notes-file notes.md \
+            --verify-tag

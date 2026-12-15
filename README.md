@@ -79,6 +79,21 @@ Icono de la barra de menus > **Ajustes...**
 - "El token ha caducado" o "Token no valido": abre Claude Code y usalo un momento; al renovar el token, la app lo coge en la siguiente consulta.
 - Si usas `CLAUDE_CONFIG_DIR` con Claude Code, indica en Ajustes la ruta de su `.credentials.json` si no lo detecta.
 
+## Publicar una version
+
+El workflow `.github/workflows/release.yml` compila la app en un Mac de GitHub (con Xcode, asi que sale un binario universal para Apple Silicon e Intel) y crea la release con el zip adjunto:
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+En unos minutos aparece en la pestaña **Releases** con `ClaudeUsage-1.0.0.zip` y las instrucciones de instalacion. El numero de la etiqueta (sin la `v`) es la version que muestra la app.
+
+Para probar la compilacion sin publicar nada: **Actions > Release > Run workflow**. El zip queda como artefacto de esa ejecucion.
+
+La app sale con firma ad-hoc: quien la descargue tendra que pulsar "Abrir igualmente" la primera vez. Para evitarlo hace falta un certificado de Apple Developer y anadir la firma y la notarizacion al workflow (`DEVELOPER_ID` y `NOTARY_PROFILE` de `scripts/build.sh`).
+
 ## Estructura
 
 ```
