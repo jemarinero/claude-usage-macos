@@ -2,15 +2,23 @@
 #
 #   git tag v1.0.0 && git push origin v1.0.0
 #
+# Dos formas de publicar:
+# - Desde la web: Actions > Release > Run workflow, escribe la version (1.0.0) y pulsa Run.
+#   Crea la etiqueta v1.0.0 y la release.
 # - Al subir una etiqueta v*: compila, crea la release y adjunta ClaudeUsage-<version>.zip.
-# - Lanzado a mano (Actions > Release > Run workflow): solo compila y deja el zip
-#   como artefacto de la ejecucion, para probar sin publicar nada.
+# - Run workflow con la version vacia: solo compila y deja el zip como artefacto de la
+#   ejecucion, para probar sin publicar nada.
 name: Release
 
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Version a publicar, p. ej. 1.0.0 (vacio = solo compilar, sin publicar)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -23,14 +31,27 @@ jobs:
 
       - name: Version
         id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
+          INPUT_VERSION="${INPUT_VERSION#v}"
           if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
-            VERSION="${GITHUB_REF_NAME#v}"
+            VERSION="${GITHUB_REF_NAME#v}"; PUBLISH=true
+          elif [[ -n "$INPUT_VERSION" ]]; then
+            VERSION="$INPUT_VERSION"; PUBLISH=true
           else
-            VERSION="0.0.0-dev.${GITHUB_RUN_NUMBER}"
+            VERSION="0.0.0-dev.${GITHUB_RUN_NUMBER}"; PUBLISH=false
+          fi
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::Version no valida: '$VERSION' (usa algo como 1.0.0)"; exit 1
+          fi
+          if [[ "$PUBLISH" == true && "$GITHUB_REF_TYPE" != "tag" ]] && gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "::error::Ya existe la release v$VERSION. Usa otra version."; exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "Version: $VERSION"
+          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
+          echo "Version: $VERSION (publicar: $PUBLISH)"
 
       - name: Herramientas
         run: |
@@ -61,7 +82,7 @@ jobs:
           path: build/ClaudeUsage-${{ steps.version.outputs.version }}.zip
 
       - name: Publicar la release
-        if: github.ref_type == 'tag'
+        if: steps.version.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
@@ -81,7 +102,10 @@ jobs:
           Binario universal (Apple Silicon e Intel).
           NOTES
           sed -i '' "s/@VERSION@/$VERSION/g" notes.md
-          gh release create "$GITHUB_REF_NAME" "build/ClaudeUsage-$VERSION.zip" \
-            --title "Claude Usage $VERSION" \
-            --notes-file notes.md \
-            --verify-tag
+          # Con etiqueta ya subida se usa esa; desde "Run workflow" la crea gh sobre este commit.
+          TAG="v$VERSION"
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            gh release create "$TAG" "build/ClaudeUsage-$VERSION.zip" --title "Claude Usage $VERSION" --notes-file notes.md --verify-tag
+          else
+            gh release create "$TAG" "build/ClaudeUsage-$VERSION.zip" --title "Claude Usage $VERSION" --notes-file notes.md --target "$GITHUB_SHA"
+          fi
